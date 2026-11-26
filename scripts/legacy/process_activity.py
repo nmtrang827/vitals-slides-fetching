@@ -4,9 +4,10 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-INPUT_FILE = Path("output/activity_raw.json")
-CSV_FILE = Path("output/activity_edits.csv")
-SUMMARY_FILE = Path("output/activity_summary.txt")
+ROOT = Path(__file__).resolve().parents[2]
+INPUT_FILE = ROOT / "output" / "activity_raw.json"
+CSV_FILE = ROOT / "output" / "activity_edits.csv"
+SUMMARY_FILE = ROOT / "output" / "activity_summary.txt"
 
 
 def get_activities(data):

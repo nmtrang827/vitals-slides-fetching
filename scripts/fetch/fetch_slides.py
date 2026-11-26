@@ -10,7 +10,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = Path(__file__).resolve().parents[2]
 CREDENTIALS_DIR = ROOT_DIR / "credentials"
 OUTPUT_DIR = ROOT_DIR / "output"
 

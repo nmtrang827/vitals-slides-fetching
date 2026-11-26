@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "VITALS Slides Sync (Option A)",
+  "version": "1.0.0",
+  "description": "1-Click Slide edit history and visual asset extraction for the VITALS learning dashboard.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "downloads"
+  ],
+  "host_permissions": [
+    "https://docs.google.com/presentation/d/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Sync Slides to VITALS"
+  }
+}

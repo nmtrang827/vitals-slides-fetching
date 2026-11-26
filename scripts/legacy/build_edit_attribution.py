@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 from collections import Counter
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 
 ACTIVITY_FILE = ROOT / "output" / "activity_raw.json"
 PROFILES_FILE = ROOT / "output" / "actor_profiles.json"

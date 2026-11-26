@@ -7,7 +7,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 
 TOKEN_FILE = ROOT / "credentials" / "token.json"
 INPUT_FILE = ROOT / "output" / "activity_raw.json"

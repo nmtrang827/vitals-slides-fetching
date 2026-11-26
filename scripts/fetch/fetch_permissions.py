@@ -5,8 +5,9 @@ from pathlib import Path
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
-TOKEN_FILE = Path("credentials/token.json")
-OUTPUT_FILE = Path("output/permissions_raw.json")
+ROOT_DIR = Path(__file__).resolve().parents[2]
+TOKEN_FILE = ROOT_DIR / "credentials" / "token.json"
+OUTPUT_FILE = ROOT_DIR / "output" / "permissions_raw.json"
 
 SCOPES = [
     "https://www.googleapis.com/auth/drive.readonly",

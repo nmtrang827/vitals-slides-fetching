@@ -4,9 +4,12 @@ from pathlib import Path
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from fetch_slides import authenticate, PRESENTATION_ID
+try:
+    from .fetch_slides import authenticate, PRESENTATION_ID
+except ImportError:
+    from fetch_slides import authenticate, PRESENTATION_ID
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = Path(__file__).resolve().parents[2]
 OUTPUT_DIR = ROOT_DIR / "output"
 OUTPUT_DIR.mkdir(exist_ok=True)
 
