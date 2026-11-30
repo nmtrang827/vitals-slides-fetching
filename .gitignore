@@ -17,3 +17,6 @@ output/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Chrome profile used by scripts/fetch/fetch_slides_changelog.py (Google sign-in cookies)
+.chrome-profile/
