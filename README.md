@@ -45,6 +45,14 @@ vitals-slides-fetching/
 ├── docs/
 │   ├── GoogleSlidesVisualizationSuite.jsx # React / Chart.js visualization components
 │   └── GoogleSlidesWorkDistribution.jsx   # Work distribution chart component
+├── frontend/                              # Local Vite + React dashboard wrapping GoogleSlidesVisualizationSuite
+│   ├── index.html
+│   ├── package.json
+│   ├── vite.config.js
+│   └── src/
+│       ├── App.jsx                        # Fetches /api/slides/reflections (defaults to local-pipeline or ?team_id=)
+│       ├── index.css
+│       └── main.jsx
 ├── scripts/
 │   ├── run_pipeline.py                    # Top-level CLI entry point (delegates to scripts/pipeline/run_pipeline.py)
 │   ├── fetch/                             # Official Google API fetchers (OAuth Desktop flow)
@@ -57,9 +65,10 @@ vitals-slides-fetching/
 │   │   ├── slide_indexer.py               # Slide hierarchy & page-type classification
 │   │   ├── normalize_events.py            # Unified event normalization (UTC, Rev 1 isolation, del adjustment)
 │   │   ├── analytics_engine.py            # Standard & Detailed analytics computation
+│   │   ├── live_extractor.py              # Live Google Slides URL/ID extractor via official Google APIs
 │   │   ├── run_pipeline.py                # CLI pipeline runner & comparison report generator
-│   │   ├── api_router.py                  # FastAPI router (/slides/upload-changelog, /slides/reflections, /slides/health)
-│   │   └── dev_server.py                  # Local Uvicorn/FastAPI server (port 8000)
+│   │   ├── api_router.py                  # FastAPI router (/slides/upload-changelog, /slides/extract-from-url, /slides/reflections, /slides/teams, /slides/health)
+│   │   └── dev_server.py                  # Local Uvicorn/FastAPI server (port 8000; serves frontend/dist at / when built)
 │   └── legacy/                            # Early standalone prototypes (preserved for reference)
 ├── tools/
 │   └── vitals-slides-extension/           # Manifest V3 Chrome/Edge extension for 1-click changelog sync
@@ -67,7 +76,7 @@ vitals-slides-fetching/
 │   └── slides-history-spike/              # Original changelog reverse-engineering spike & sample fixtures
 ├── tests/
 │   ├── test_integration.py                # 15 pipeline unit & integration tests
-│   └── test_api_server.py                 # 3 FastAPI router tests
+│   └── test_api_server.py                 # 6 FastAPI router & live-extractor tests
 └── output/                                # Local generated artifacts & cached raw API JSONs (gitignored)
 ```
 
@@ -80,6 +89,7 @@ vitals-slides-fetching/
 - **Core offline pipeline & `test_integration.py`**: Python standard library only (no external packages required).
 - **Fetching fresh Google API data**: Install `requirements.txt` (`google-api-python-client`, `google-auth-httplib2`, `google-auth-oauthlib`).
 - **Running the local FastAPI dev server & `test_api_server.py`**: Requires `fastapi`, `pydantic`, and `uvicorn`.
+- **Building/running the local React dashboard (`frontend/`)**: Requires **Node.js 18+ / npm** (`npm --prefix frontend install`).
 
 ### 2. Run the Offline Integration Pipeline
 
@@ -111,22 +121,32 @@ python scripts/pipeline/run_pipeline.py --mode standard
 
 ---
 
-## Local Ingestion API Server & Chrome Extension
+## Local Dashboard, Ingestion API Server & Chrome Extension
 
-To accept live 1-click uploads from Google Slides in the browser:
+To run the live visualization dashboard locally and accept 1-click uploads from Google Slides:
 
-1. **Start the local FastAPI server**:
+1. **Build the local React dashboard** (once, or after editing `frontend/` or `docs/GoogleSlidesVisualizationSuite.jsx`):
+   ```bash
+   npm --prefix frontend install
+   npm --prefix frontend run build
+   ```
+
+2. **Start the local FastAPI server**:
    ```bash
    python scripts/pipeline/dev_server.py
    ```
-   The server listens on `http://127.0.0.1:8000` (interactive OpenAPI docs at `http://127.0.0.1:8000/docs`).
+   The server listens on `http://127.0.0.1:8000`:
+   - `http://127.0.0.1:8000/` — Serves the live React dashboard (`frontend/dist/`), loading `team_id=local-pipeline` by default (or pass `?team_id=<id>` in the URL). *(For Vite hot-reload development, run `npm --prefix frontend run dev` and open `http://localhost:5173`.)*
+   - `http://127.0.0.1:8000/docs` — Interactive OpenAPI/Swagger docs.
 
-   Available endpoints:
+   Available API endpoints:
    - `GET /api/slides/health` — Service health check.
+   - `GET /api/slides/teams` — Lists cached team IDs and `local-pipeline` when `output/detailed_analytics.json` is present.
+   - `POST /api/slides/extract-from-url` — Accepts `{ team_id, presentation_url }` (URL or presentation ID), fetches Slides API v1 / Drive Activity API v2 / Revisions API v3 / Permissions via OAuth, normalizes events, and caches `output/slides_reflection_<team_id>.json`.
    - `POST /api/slides/upload-changelog` — Accepts `{ team_id, doc_id, payload }`, decodes and normalizes the changelog, caches results to `output/slides_reflection_<team_id>.json`, and returns a summary.
-   - `GET /api/slides/reflections?team_id=<id>` — Returns cached `summary`, `timeline`, and `experimental_details` for the dashboard (or demo fallback data if no upload exists yet).
+   - `GET /api/slides/reflections?team_id=<id>` — Returns `summary`, `timeline`, `standard_analytics`, and `experimental_details` for the dashboard (or baseline demo data if no upload exists yet).
 
-2. **Install & use the Chrome Extension**:
+3. **Install & use the Chrome Extension**:
    See [tools/vitals-slides-extension/README.md](tools/vitals-slides-extension/README.md) for setup and 1-click sync instructions (plus a zero-install bookmarklet option).
 
 ---
@@ -151,7 +171,7 @@ To accept live 1-click uploads from Google Slides in the browser:
 
 ## Running Tests
 
-Run the full test suite (18 tests across `tests/test_integration.py` and `tests/test_api_server.py`):
+Run the full test suite (21 tests across `tests/test_integration.py` and `tests/test_api_server.py`):
 
 ```bash
 python -m unittest discover -s tests -v
