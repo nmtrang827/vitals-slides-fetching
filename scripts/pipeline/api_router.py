@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .identity_resolver import IdentityResolver
+from .live_extractor import extract_official_slides_data
 from .slide_indexer import SlideIndexer
 from .normalize_events import EventNormalizer
 from .analytics_engine import AnalyticsEngine
@@ -37,6 +38,11 @@ class ChangelogUploadRequest(BaseModel):
     team_id: str = Field(..., description="Team identifier e.g. CS124H-Team11")
     doc_id: str = Field(..., description="Google Slides presentation ID")
     payload: Dict[str, Any] = Field(..., description="Raw extracted changelog payload containing tiles & changelog")
+
+
+class ExtractSlidesRequest(BaseModel):
+    team_id: str = Field(..., description="Team identifier e.g. CS124H-Team11")
+    presentation_url: str = Field(..., description="Google Slides URL or Presentation ID")
 
 
 # ---------------------------------------------------------------- Changelog Decoder Helpers
@@ -183,6 +189,36 @@ def health_check():
     return {"status": "ok", "service": "vitals-slides-pipeline"}
 
 
+@router.get("/teams")
+def list_available_teams():
+    """Lists team IDs with cached reflection files or local pipeline artifacts."""
+    teams = []
+    for p in sorted(CACHE_DIR.glob("slides_reflection_*.json")):
+        tid = p.stem.replace("slides_reflection_", "", 1)
+        if tid:
+            teams.append(tid)
+    if (CACHE_DIR / "detailed_analytics.json").exists() and "local-pipeline" not in teams:
+        teams.insert(0, "local-pipeline")
+    return {"teams": teams}
+
+
+@router.post("/extract-from-url")
+def extract_from_url(req: ExtractSlidesRequest):
+    """Fetches live Slides/Drive Activity/Revisions via official Google APIs for any URL or ID."""
+    try:
+        return extract_official_slides_data(
+            presentation_url_or_id=req.presentation_url,
+            team_id=req.team_id,
+            cache_dir=CACHE_DIR,
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+    except FileNotFoundError as err:
+        raise HTTPException(status_code=500, detail=str(err))
+    except Exception as err:
+        raise HTTPException(status_code=502, detail=f"Google API extraction failed: {err}")
+
+
 @router.post("/upload-changelog")
 def upload_changelog(req: ChangelogUploadRequest):
     """Receives 1-click changelog extraction, normalizes events, and computes team metrics."""
@@ -203,15 +239,16 @@ def upload_changelog(req: ChangelogUploadRequest):
     resolver.load_changelog_usermap(tiles.get("userMap", {}))
 
     indexer = SlideIndexer()
-    pres_cache = CACHE_DIR / "presentation_raw.json"
-    if pres_cache.exists():
-        try:
-            with open(pres_cache, "r", encoding="utf-8") as f:
-                pres_data = json.load(f)
-                if pres_data.get("presentationId") == doc_id:
-                    indexer.load_presentation_metadata(pres_data)
-        except Exception:
-            pass
+    for pres_cache in (CACHE_DIR / f"presentation_raw_{doc_id}.json", CACHE_DIR / "presentation_raw.json"):
+        if pres_cache.exists():
+            try:
+                with open(pres_cache, "r", encoding="utf-8") as f:
+                    pres_data = json.load(f)
+                    if pres_data.get("presentationId") == doc_id:
+                        indexer.load_presentation_metadata(pres_data)
+                        break
+            except Exception:
+                pass
     indexer.presentation_id = doc_id
 
     normalizer = EventNormalizer(resolver, indexer)
@@ -236,7 +273,33 @@ def upload_changelog(req: ChangelogUploadRequest):
     for c in contrib_details:
         name = c["display_name"]
         sessions_cnt = c.get("content_slide_sessions", 0)
-        chars_cnt = c.get("total_characters_changed", 0)
+        chars_cnt = c.get(
+            "total_characters_changed",
+            c.get("chars_added", 0) + c.get("chars_removed_adjusted", 0),
+        )
+        actions_rec = c.get("actions_recorded", {})
+        visual_ops = c.get(
+            "visual_operations",
+            sum(
+                actions_rec.get(k, 0)
+                for k in (
+                    "create",
+                    "transform",
+                    "update_props",
+                    "style_text",
+                    "replace_image",
+                    "create_table",
+                    "group",
+                    "reparent_or_order",
+                    "apply_layout",
+                    "delete",
+                )
+            ),
+        )
+        slides_touched_cnt = c.get(
+            "slides_touched_count",
+            len(c["slides_touched"]) if isinstance(c.get("slides_touched"), list) else c.get("slides_touched", 0),
+        )
         revisions_cnt = max(1, round(sessions_cnt * 0.8)) if sessions_cnt > 0 else 0
         valued = 1 if sessions_cnt >= (total_sessions_all / max(len(contrib_details), 1)) else 0
 
@@ -244,8 +307,8 @@ def upload_changelog(req: ChangelogUploadRequest):
             "sessions": sessions_cnt,
             "char_count": chars_cnt,
             "revisions": revisions_cnt,
-            "slides_touched": c.get("slides_touched", 0),
-            "visual_operations": c.get("visual_operations", 0),
+            "slides_touched": slides_touched_cnt,
+            "visual_operations": visual_ops,
             "valued_revisions": valued,
             "valued_sessions": valued,
         }
@@ -302,7 +365,8 @@ def upload_changelog(req: ChangelogUploadRequest):
 @router.get("/reflections")
 def get_slides_reflections(team_id: str = Query(..., description="Team ID")):
     """Returns reflection-ready Google Slides metrics for VisualizationPage.jsx."""
-    cache_path = CACHE_DIR / f"slides_reflection_{team_id.strip()}.json"
+    clean_team = team_id.strip()
+    cache_path = CACHE_DIR / f"slides_reflection_{clean_team}.json"
 
     # If cache exists for team, return it
     if cache_path.exists():
@@ -310,10 +374,89 @@ def get_slides_reflections(team_id: str = Query(..., description="Team ID")):
             with open(cache_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 return {
+                    "team_id": data.get("team_id", clean_team),
+                    "doc_id": data.get("doc_id"),
+                    "presentation_title": data.get("presentation_title"),
+                    "cached_at": data.get("cached_at"),
                     "summary": data.get("summary", {}),
                     "timeline": data.get("timeline", []),
+                    "standard_analytics": data.get("standard_analytics"),
                     "experimental_details": data.get("detailed_analytics", {}).get("experimental_details", {}),
                 }
+        except Exception:
+            pass
+
+    # Serve pre-computed local pipeline artifacts when requested
+    detailed_path = CACHE_DIR / "detailed_analytics.json"
+    if clean_team == "local-pipeline" and detailed_path.exists():
+        try:
+            with open(detailed_path, "r", encoding="utf-8") as f:
+                detailed_data = json.load(f)
+            exp = detailed_data.get("experimental_details", {})
+            contribs = exp.get("contributor_detailed_activity", [])
+            total_sessions_all = sum(c.get("content_slide_sessions", 0) for c in contribs) or 1
+            summary = {}
+            for c in contribs:
+                name = c["display_name"]
+                sessions_cnt = c.get("content_slide_sessions", 0)
+                chars_cnt = c.get("chars_added", 0) + c.get("chars_removed_adjusted", 0)
+                actions_rec = c.get("actions_recorded", {})
+                visual_ops = sum(
+                    actions_rec.get(k, 0)
+                    for k in ("create", "transform", "update_props", "style_text", "replace_image", "create_table", "group", "reparent_or_order", "apply_layout", "delete")
+                )
+                valued = 1 if sessions_cnt >= (total_sessions_all / max(len(contribs), 1)) else 0
+                summary[name] = {
+                    "sessions": sessions_cnt,
+                    "char_count": chars_cnt,
+                    "revisions": max(1, round(sessions_cnt * 0.8)) if sessions_cnt > 0 else 0,
+                    "slides_touched": c.get("slides_touched_count", 0),
+                    "visual_operations": visual_ops,
+                    "valued_revisions": valued,
+                    "valued_sessions": valued,
+                }
+
+            timeline = []
+            events_path = CACHE_DIR / "normalized_events.json"
+            if events_path.exists():
+                with open(events_path, "r", encoding="utf-8") as ef:
+                    events = json.load(ef)
+                by_author_date = defaultdict(lambda: {"count": 0, "size": 0})
+                for ev in events:
+                    if ev.get("source") not in ("changelog", "changelog_decoded") or ev.get("is_initial_setup"):
+                        continue
+                    if ev.get("page_type") not in ("content_slide", "speaker_notes"):
+                        continue
+                    ts = ev.get("timestamp") or ""
+                    dt_str = ts[:10]
+                    if len(dt_str) != 10:
+                        continue
+                    author = ev.get("editor_name") or "Unknown"
+                    det = ev.get("details") or {}
+                    by_author_date[(author, dt_str)]["count"] += 1
+                    by_author_date[(author, dt_str)]["size"] += det.get("chars_added", 0) + det.get("chars_removed_adjusted", 0)
+                grouped = defaultdict(list)
+                for (author, dt_str), d_val in sorted(by_author_date.items(), key=lambda x: x[0][1]):
+                    grouped[author].append({
+                        "ts": f"{dt_str}T00:00:00Z",
+                        "date": dt_str,
+                        "editCount": d_val["count"],
+                        "size": d_val["size"],
+                        "valued": d_val["count"] >= 5,
+                        "valuedCount": 1 if d_val["count"] >= 5 else 0,
+                        "titles": [{"date": dt_str, "message": f"{d_val['count']} active slide edit sessions"}],
+                    })
+                timeline = [{"author": a, "contributions": c_list} for a, c_list in grouped.items()]
+
+            pres = detailed_data.get("standard_analytics", {}).get("presentation", {})
+            return {
+                "team_id": "local-pipeline",
+                "doc_id": pres.get("presentation_id"),
+                "presentation_title": pres.get("title"),
+                "summary": summary,
+                "timeline": timeline,
+                "experimental_details": exp,
+            }
         except Exception:
             pass
 

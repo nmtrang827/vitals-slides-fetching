@@ -5,9 +5,18 @@ Usage:
     python scripts/pipeline/dev_server.py
 """
 
+import sys
+from pathlib import Path
+
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 try:
     from .api_router import router as slides_router
@@ -31,15 +40,24 @@ app.add_middleware(
 
 app.include_router(slides_router, prefix="/api")
 
+FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
+FRONTEND_ASSETS = FRONTEND_DIST / "assets"
+if FRONTEND_ASSETS.exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_ASSETS)), name="frontend-assets")
+
 
 @app.get("/")
 async def root():
+    index_file = FRONTEND_DIST / "index.html"
+    if index_file.exists():
+        return FileResponse(str(index_file))
     return {
         "service": "VITALS Google Slides Ingestion API",
         "docs_url": "/docs",
         "endpoints": [
             "POST /api/slides/upload-changelog",
             "GET /api/slides/reflections?team_id=<id>",
+            "GET /api/slides/teams",
             "GET /api/slides/health",
         ],
     }

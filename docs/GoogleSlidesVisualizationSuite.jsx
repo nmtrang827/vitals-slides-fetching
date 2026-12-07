@@ -251,17 +251,19 @@ export function MemberTimelinePanels({ model, tools, excludedMemberIds = [], cur
   );
 }
 
-export const createGroupedBarOptions = (chartId, yTitle = "Contribution Proportion") => ({
+export const createGroupedBarOptions = (chartId, yTitle = "Contribution Proportion", onStarHover = null) => ({
   maintainAspectRatio: false,
   responsive: true,
-  layout: { padding: { top: 40 } },
+  layout: { padding: { top: 78 } },
+  onHover: onStarHover
+    ? (event, _elements, chart) => onStarHover(event, chart)
+    : undefined,
   scales: {
     x: {
       ticks: {
         color: "#374151",
         maxRotation: 0,
         minRotation: 0,
-        font: { size: 11 },
       },
       grid: { display: false },
     },
@@ -269,19 +271,11 @@ export const createGroupedBarOptions = (chartId, yTitle = "Contribution Proporti
       beginAtZero: true,
       max: 1, // Normalized 0% - 100%
       ticks: {
-        stepSize: 0.1,
         callback: (value) => `${Math.round(value * 100)}%`,
-        color: "#64748b",
-        font: { size: 10 },
       },
       title: {
         display: true,
         text: yTitle,
-        color: "#64748b",
-        font: { size: 11, weight: "500" },
-      },
-      grid: {
-        color: "#f1f5f9",
       },
     },
   },
@@ -289,25 +283,23 @@ export const createGroupedBarOptions = (chartId, yTitle = "Contribution Proporti
     legend: {
       position: "top",
       labels: {
-        boxWidth: 14,
-        boxHeight: 14,
-        color: "#1e293b",
-        font: { size: 11, weight: "500" },
+        boxWidth: 16,
+        color: "#374151",
       },
     },
     tooltip: {
-      backgroundColor: "#1e293b",
-      titleFont: { size: 12, weight: "bold" },
-      bodyFont: { size: 11 },
-      padding: 10,
+      backgroundColor: "#1F2937",
+      titleFont: { size: 14 },
+      bodyFont: { size: 12 },
       callbacks: {
+        title: (tooltipItems) => tooltipItems?.[0]?.label || "",
         label: (tooltipItem) => {
           const dataset = tooltipItem.dataset || {};
           const index = tooltipItem.dataIndex;
           const proportion = Number(dataset.data?.[index] || 0) * 100;
           const abs = dataset.absoluteData?.[index];
           const absText = abs !== undefined ? ` (${abs})` : "";
-          return `${dataset.label}: ${proportion.toFixed(1)}%${absText}`;
+          return `${dataset.label} Proportion: ${proportion.toFixed(1)}%${absText}`;
         },
       },
     },
@@ -320,18 +312,58 @@ export const createGroupedBarOptions = (chartId, yTitle = "Contribution Proporti
 export default function GoogleSlidesVisualizationSuite({
   standardAnalyticsData,
   detailedAnalyticsData,
+  reflectionsData,
 }) {
   const [activeTab, setActiveTab] = useState("equitable"); // "equitable" | "timeliness"
   const [slidesMetric, setSlidesMetric] = useState("sessions"); // "sessions" | "chars" | "slides" | "visual"
   const [isExperimentalEnabled, setIsExperimentalEnabled] = useState(false);
   const [showSlidesTool, setShowSlidesTool] = useState(true);
+  const [showDocsWork, setShowDocsWork] = useState(false);
+  const [docsMetricWork, setDocsMetricWork] = useState("characters");
+  const [showGithubWork, setShowGithubWork] = useState(false);
+  const [githubMetricWork, setGithubMetricWork] = useState("commits");
+  const [showSlidesTime, setShowSlidesTime] = useState(true);
+  const [showDocsTime, setShowDocsTime] = useState(false);
+  const [showGithubTime, setShowGithubTime] = useState(false);
   const [granularity, setGranularity] = useState("day");
   const [showIndividualTimeline, setShowIndividualTimeline] = useState(false);
   const [excludedMemberIds, setExcludedMemberIds] = useState([]);
+  const [equitableStarTip, setEquitableStarTip] = useState(null);
+  const [timelinessStarTip, setTimelinessStarTip] = useState(null);
+
+  const makeStarHoverHandler = (setter) => (event, chart) => {
+    const e = event?.native || event;
+    const x = e?.offsetX;
+    const y = e?.offsetY;
+    if (typeof x !== "number" || typeof y !== "number") {
+      setter(null);
+      return;
+    }
+    const hit = (chart?.$starHitboxes || []).find(
+      (box) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom
+    );
+    if (!hit) {
+      setter(null);
+      return;
+    }
+    setter({ ...hit, x: x + 14, y: y + 14 });
+  };
+
+  const isLiveReflections = Boolean(
+    reflectionsData &&
+      !reflectionsData.notice &&
+      (reflectionsData.timeline?.length > 0 || Object.keys(reflectionsData.summary || {}).length > 0)
+  );
 
   // Roster profiles for individual timelines
-  const timelineMembers = useMemo(
-    () => [
+  const timelineMembers = useMemo(() => {
+    if (isLiveReflections && reflectionsData.timeline?.length) {
+      return reflectionsData.timeline.map((entry) => ({
+        id: entry.author,
+        name: entry.author,
+      }));
+    }
+    return [
       { id: "darsh", name: "Darsh Poddar" },
       { id: "alex", name: "Alexander Blander" },
       { id: "melina", name: "Melina Nguyen" },
@@ -339,16 +371,49 @@ export default function GoogleSlidesVisualizationSuite({
       { id: "keshat", name: "Keshat Mehra" },
       { id: "ben", name: "Ben Wuggazer" },
       { id: "lucy", name: "Lucy Horkavy" },
-    ],
-    []
-  );
-  const currentMemberId = "trang";
+    ];
+  }, [isLiveReflections, reflectionsData]);
+  const currentMemberId = isLiveReflections ? "" : "trang";
 
   // Roster profiles
   const teamMembers = useMemo(() => {
-    if (detailedAnalyticsData?.experimental_details?.contributor_detailed_activity) {
-      return detailedAnalyticsData.experimental_details.contributor_detailed_activity;
+    const expContribs =
+      detailedAnalyticsData?.experimental_details?.contributor_detailed_activity ||
+      reflectionsData?.experimental_details?.contributor_detailed_activity;
+
+    if (Array.isArray(expContribs) && expContribs.length > 0) {
+      return expContribs.map((m) => {
+        const actions = m.actions_recorded || {};
+        const visualSum =
+          typeof m.visual_operations === "number"
+            ? m.visual_operations
+            : ["create", "transform", "update_props", "style_text", "replace_image", "create_table", "group", "reparent_or_order", "apply_layout", "delete"]
+                .reduce((acc, k) => acc + (actions[k] || 0), 0);
+        return {
+          ...m,
+          content_slide_sessions: m.content_slide_sessions || 0,
+          total_characters_changed:
+            m.total_characters_changed ?? (m.chars_added || 0) + (m.chars_removed_adjusted || 0),
+          slides_touched:
+            m.slides_touched_count ??
+            (Array.isArray(m.slides_touched) ? m.slides_touched.length : m.slides_touched || 0),
+          visual_operations: visualSum,
+        };
+      });
     }
+
+    if (isLiveReflections && reflectionsData?.summary) {
+      return Object.entries(reflectionsData.summary).map(([name, s]) => ({
+        display_name: name,
+        content_slide_sessions: s.sessions || 0,
+        total_characters_changed: s.char_count || 0,
+        slides_touched: Array.isArray(s.slides_touched)
+          ? s.slides_touched.length
+          : s.slides_touched || 0,
+        visual_operations: s.visual_operations || 0,
+      }));
+    }
+
     return [
       { display_name: "Darsh Poddar", content_slide_sessions: 24, total_characters_changed: 1742, slides_touched: 4, visual_operations: 390 },
       { display_name: "Alexander Blander", content_slide_sessions: 18, total_characters_changed: 1045, slides_touched: 3, visual_operations: 140 },
@@ -358,7 +423,7 @@ export default function GoogleSlidesVisualizationSuite({
       { display_name: "Ben Wuggazer", content_slide_sessions: 5, total_characters_changed: 110, slides_touched: 3, visual_operations: 6 },
       { display_name: "Lucy Horkavy", content_slide_sessions: 5, total_characters_changed: 0, slides_touched: 1, visual_operations: 12 },
     ];
-  }, [detailedAnalyticsData]);
+  }, [detailedAnalyticsData, reflectionsData, isLiveReflections]);
 
   // Labels for X-Axis
   const memberLabels = useMemo(() => teamMembers.map((m) => m.display_name), [teamMembers]);
@@ -373,10 +438,15 @@ export default function GoogleSlidesVisualizationSuite({
       rawValues = teamMembers.map((m) => m.content_slide_sessions || 0);
     } else if (slidesMetric === "chars") {
       metricLabel = "Characters Changed";
-      rawValues = teamMembers.map((m) => m.total_characters_changed || 0);
+      rawValues = teamMembers.map(
+        (m) => m.total_characters_changed ?? (m.chars_added || 0) + (m.chars_removed_adjusted || 0)
+      );
     } else if (slidesMetric === "slides") {
       metricLabel = "Slides Touched";
-      rawValues = teamMembers.map((m) => m.slides_touched || 0);
+      rawValues = teamMembers.map((m) =>
+        m.slides_touched_count ??
+        (Array.isArray(m.slides_touched) ? m.slides_touched.length : m.slides_touched || 0)
+      );
     } else if (slidesMetric === "visual") {
       metricLabel = "Visual & Styling";
       rawValues = teamMembers.map((m) => m.visual_operations || 0);
@@ -386,8 +456,8 @@ export default function GoogleSlidesVisualizationSuite({
     const proportions = rawValues.map((v) => v / total);
 
     // Star badges awarded to significant contributors
-    const maxVal = Math.max(...rawValues);
-    const starCounts = rawValues.map((v) => (v >= maxVal * 0.4 ? 1 : 0));
+    const maxVal = Math.max(0, ...rawValues);
+    const starCounts = rawValues.map((v) => (maxVal > 0 && v >= maxVal * 0.4 ? 1 : 0));
 
     return {
       labels: memberLabels,
@@ -401,8 +471,8 @@ export default function GoogleSlidesVisualizationSuite({
               backgroundColor: TOOL_STYLES.google_slides.color,
               borderColor: TOOL_STYLES.google_slides.border,
               borderWidth: 1.2,
-              barPercentage: 0.85,
-              categoryPercentage: 0.55,
+              barPercentage: 0.94,
+              categoryPercentage: 0.56,
               maxBarThickness: 44,
             },
           ]
@@ -410,15 +480,70 @@ export default function GoogleSlidesVisualizationSuite({
     };
   }, [teamMembers, memberLabels, slidesMetric, showSlidesTool]);
 
-  // Timeliness Dynamic Granularity Calculation (Synchronized with authentic Dec 2025 presentation history)
-  const timelinessChartData = useMemo(() => {
-    const rawEvents = [
-      { date: "2025-12-04", count: 17, valued: true, detail: "Dec 4: Deck initialization (Keshat, Darsh, Alex)" },
-      { date: "2025-12-05", count: 35, valued: true, detail: "Dec 5: Architecture & UI wireframes (Alex, Trang)" },
-      { date: "2025-12-06", count: 28, valued: true, detail: "Dec 6: Flow diagrams & layout styling (Melina, Keshat)" },
-      { date: "2025-12-07", count: 27, valued: true, detail: "Dec 7: Team sprint, pipeline diagrams & review (Lucy, Ben, Darsh, Alex, Keshat)" },
-      { date: "2025-12-09", count: 1, valued: true, detail: "Dec 9: Final rehearsal & dry run (Trang)" },
+  // Member Timeline Small Multiples Events & Calculations
+  const rawTimelineEvents = useMemo(() => {
+    if (isLiveReflections && reflectionsData.timeline?.length) {
+      const liveEvents = [];
+      reflectionsData.timeline.forEach((entry) => {
+        (entry.contributions || []).forEach((c) => {
+          const date = c.date || String(c.ts || "").slice(0, 10);
+          if (!date) return;
+          const msg = c.titles?.[0]?.message || `${c.editCount || 0} active slide edit sessions`;
+          liveEvents.push({
+            date,
+            tool: "google_slides",
+            memberId: entry.author,
+            count: c.editCount || 0,
+            valued: Boolean(c.valued),
+            detail: `${entry.author}: ${msg}`,
+          });
+        });
+      });
+      return liveEvents;
+    }
+
+    return [
+      // Dec 4, 2025 (Thu)
+      { date: "2025-12-04", tool: "google_slides", memberId: "keshat", count: 1, valued: true, detail: "Dec 4, 7:36 PM: Deck creation & initial slide templates" },
+      { date: "2025-12-04", tool: "google_slides", memberId: "alex", count: 1, valued: false, detail: "Dec 4, 7:45 PM: Slide setup & structure review" },
+      { date: "2025-12-04", tool: "google_slides", memberId: "darsh", count: 15, valued: true, detail: "Dec 4, 7:45 PM: Topic outlining & slide sections" },
+
+      // Dec 5, 2025 (Fri)
+      { date: "2025-12-05", tool: "google_slides", memberId: "alex", count: 16, valued: true, detail: "Dec 5, 12:16 PM: Architecture & system design slides" },
+      { date: "2025-12-05", tool: "google_slides", memberId: "trang", count: 19, valued: true, detail: "Dec 5, 11:13 PM: UI wireframes & workflow slides" },
+
+      // Dec 6, 2025 (Sat)
+      { date: "2025-12-06", tool: "google_slides", memberId: "melina", count: 16, valued: true, detail: "Dec 6, 3:40 PM: Backend flow diagrams & speaker notes" },
+      { date: "2025-12-06", tool: "google_slides", memberId: "keshat", count: 12, valued: true, detail: "Dec 6, 6:55 PM: Slide layout & typography formatting" },
+
+      // Dec 7, 2025 (Sun)
+      { date: "2025-12-07", tool: "google_slides", memberId: "lucy", count: 5, valued: true, detail: "Dec 7, 9:24 AM: Content review & slide validation" },
+      { date: "2025-12-07", tool: "google_slides", memberId: "ben", count: 5, valued: true, detail: "Dec 7, 12:13 PM: Pipeline diagrams & implementation details" },
+      { date: "2025-12-07", tool: "google_slides", memberId: "darsh", count: 11, valued: true, detail: "Dec 7: Collaborative team sprint & content integration" },
+      { date: "2025-12-07", tool: "google_slides", memberId: "keshat", count: 3, valued: true, detail: "Dec 7: Slide styling & notes" },
+      { date: "2025-12-07", tool: "google_slides", memberId: "alex", count: 3, valued: true, detail: "Dec 7: Technical specs review" },
+
+      // Dec 9, 2025 (Tue)
+      { date: "2025-12-09", tool: "google_slides", memberId: "trang", count: 1, valued: true, detail: "Dec 9, 8:31 PM: Final rehearsal polish & submission review" },
     ];
+  }, [isLiveReflections, reflectionsData]);
+
+  // Timeliness Dynamic Granularity Calculation
+  const timelinessChartData = useMemo(() => {
+    const rawEvents = isLiveReflections
+      ? rawTimelineEvents.map((ev) => ({
+          date: ev.date,
+          count: ev.count,
+          valued: ev.valued,
+          detail: ev.detail,
+        }))
+      : [
+          { date: "2025-12-04", count: 17, valued: true, detail: "Dec 4: Deck initialization (Keshat, Darsh, Alex)" },
+          { date: "2025-12-05", count: 35, valued: true, detail: "Dec 5: Architecture & UI wireframes (Alex, Trang)" },
+          { date: "2025-12-06", count: 28, valued: true, detail: "Dec 6: Flow diagrams & layout styling (Melina, Keshat)" },
+          { date: "2025-12-07", count: 27, valued: true, detail: "Dec 7: Team sprint, pipeline diagrams & review (Lucy, Ben, Darsh, Alex, Keshat)" },
+          { date: "2025-12-09", count: 1, valued: true, detail: "Dec 9: Final rehearsal & dry run (Trang)" },
+        ];
 
     const parseDateOnly = (val) => {
       const s = String(val || "");
@@ -490,52 +615,25 @@ export default function GoogleSlidesVisualizationSuite({
 
     return {
       labels,
-      datasets: [
-        {
-          label: "Google Slides (Sessions)",
-          data: proportions,
-          absoluteData: sessionCounts,
-          starCounts,
-          starDetails,
-          backgroundColor: TOOL_STYLES.google_slides.color,
-          borderColor: TOOL_STYLES.google_slides.border,
-          borderWidth: 1.2,
-          barPercentage: 0.85,
-          categoryPercentage: 0.55,
-          maxBarThickness: 44,
-        },
-      ],
+      datasets: showSlidesTime
+        ? [
+            {
+              label: "Google Slides (Sessions)",
+              data: proportions,
+              absoluteData: sessionCounts,
+              starCounts,
+              starDetails,
+              backgroundColor: TOOL_STYLES.google_slides.color,
+              borderColor: TOOL_STYLES.google_slides.border,
+              borderWidth: 1.2,
+              barPercentage: 0.94,
+              categoryPercentage: 0.56,
+              maxBarThickness: 44,
+            },
+          ]
+        : [],
     };
-  }, [granularity]);
-
-  // Member Timeline Small Multiples Events & Calculations (Synchronized with authentic Dec 2025 presentation history)
-  const rawTimelineEvents = useMemo(
-    () => [
-      // Dec 4, 2025 (Thu)
-      { date: "2025-12-04", tool: "google_slides", memberId: "keshat", count: 1, valued: true, detail: "Dec 4, 7:36 PM: Deck creation & initial slide templates" },
-      { date: "2025-12-04", tool: "google_slides", memberId: "alex", count: 1, valued: false, detail: "Dec 4, 7:45 PM: Slide setup & structure review" },
-      { date: "2025-12-04", tool: "google_slides", memberId: "darsh", count: 15, valued: true, detail: "Dec 4, 7:45 PM: Topic outlining & slide sections" },
-
-      // Dec 5, 2025 (Fri)
-      { date: "2025-12-05", tool: "google_slides", memberId: "alex", count: 16, valued: true, detail: "Dec 5, 12:16 PM: Architecture & system design slides" },
-      { date: "2025-12-05", tool: "google_slides", memberId: "trang", count: 19, valued: true, detail: "Dec 5, 11:13 PM: UI wireframes & workflow slides" },
-
-      // Dec 6, 2025 (Sat)
-      { date: "2025-12-06", tool: "google_slides", memberId: "melina", count: 16, valued: true, detail: "Dec 6, 3:40 PM: Backend flow diagrams & speaker notes" },
-      { date: "2025-12-06", tool: "google_slides", memberId: "keshat", count: 12, valued: true, detail: "Dec 6, 6:55 PM: Slide layout & typography formatting" },
-
-      // Dec 7, 2025 (Sun)
-      { date: "2025-12-07", tool: "google_slides", memberId: "lucy", count: 5, valued: true, detail: "Dec 7, 9:24 AM: Content review & slide validation" },
-      { date: "2025-12-07", tool: "google_slides", memberId: "ben", count: 5, valued: true, detail: "Dec 7, 12:13 PM: Pipeline diagrams & implementation details" },
-      { date: "2025-12-07", tool: "google_slides", memberId: "darsh", count: 11, valued: true, detail: "Dec 7: Collaborative team sprint & content integration" },
-      { date: "2025-12-07", tool: "google_slides", memberId: "keshat", count: 3, valued: true, detail: "Dec 7: Slide styling & notes" },
-      { date: "2025-12-07", tool: "google_slides", memberId: "alex", count: 3, valued: true, detail: "Dec 7: Technical specs review" },
-
-      // Dec 9, 2025 (Tue)
-      { date: "2025-12-09", tool: "google_slides", memberId: "trang", count: 1, valued: true, detail: "Dec 9, 8:31 PM: Final rehearsal polish & submission review" },
-    ],
-    []
-  );
+  }, [granularity, isLiveReflections, rawTimelineEvents, showSlidesTime]);
 
   const memberTimelineModel = useMemo(() => {
     const parseDateOnly = (val) => {
@@ -601,159 +699,248 @@ export default function GoogleSlidesVisualizationSuite({
   }, [granularity, rawTimelineEvents, timelineMembers]);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-4 p-4 font-sans text-xs text-slate-800">
+    <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-6 text-gray-800">
       {/* Step Title */}
-      <h1 className="text-xl font-bold text-slate-900 tracking-tight">Step 3: Team Visualizations</h1>
+      <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Step 3: Team Visualizations</h1>
 
       {/* Blue Callout Informational Box */}
-      <div className="bg-blue-50/70 border-l-4 border-l-blue-600 border border-blue-200/80 rounded-r-lg p-3.5 space-y-2 text-slate-700">
-        <p className="font-medium text-blue-900 text-xs">
-          Our tool has generated visual summaries covering four dimensions of your team's collaborative process:
+      <div className="bg-blue-50 border-l-4 border-l-blue-600 border border-blue-200 rounded-md p-4 text-sm text-blue-900">
+        <p className="font-medium">
+          Our tool has generated visual summaries covering four dimensions of your team&rsquo;s collaborative process:
         </p>
-        <ul className="space-y-1 pl-4 list-disc text-[11px] text-blue-950">
+        <ul className="mt-2 list-disc list-inside text-sm space-y-1 text-blue-900">
           <li><strong>Work distribution</strong> &ndash; the contributions made by team members (Who did what?)</li>
-          <li><strong>Timeliness:</strong> the team's overall time management (When was work done?)</li>
+          <li><strong>Timeliness:</strong> the team&rsquo;s overall time management (When was work done?)</li>
           <li><strong>Mutual Support:</strong> the support team members offer each other (How did the team collaborate?)</li>
-          <li><strong>Team experience:</strong> the team's overall sentiments (How did the team feel?)</li>
+          <li><strong>Team experience:</strong> the team&rsquo;s overall sentiments (How did the team feel?)</li>
         </ul>
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="flex border-b border-slate-200 text-xs font-medium">
-        <button
-          onClick={() => setActiveTab("equitable")}
-          className={`py-2.5 px-6 border-b-2 transition ${
-            activeTab === "equitable"
-              ? "border-blue-600 bg-blue-50/40 text-blue-600 font-semibold"
-              : "border-transparent text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          Work Distribution
-        </button>
-        <button
-          onClick={() => setActiveTab("timeliness")}
-          className={`py-2.5 px-6 border-b-2 transition ${
-            activeTab === "timeliness"
-              ? "border-blue-600 bg-blue-50/40 text-blue-600 font-semibold"
-              : "border-transparent text-slate-600 hover:text-slate-900"
-          }`}
-        >
-          Timeliness
-        </button>
-        <button className="py-2.5 px-6 border-b-2 border-transparent text-slate-400 cursor-not-allowed">
-          Mutual Support
-        </button>
-        <button className="py-2.5 px-6 border-b-2 border-transparent text-slate-400 cursor-not-allowed">
-          Experience Feeling
-        </button>
+      {/* Navigation Tabs Bar */}
+      <div className="border-b border-gray-200">
+        <nav className="flex space-x-2" aria-label="Visualization tabs">
+          <button
+            onClick={() => setActiveTab("equitable")}
+            className={`px-5 py-2.5 text-sm font-medium border-b-2 transition cursor-pointer ${
+              activeTab === "equitable"
+                ? "border-blue-500 bg-blue-50 text-blue-700"
+                : "border-transparent text-gray-600 hover:border-gray-300 hover:text-gray-800"
+            }`}
+          >
+            Work Distribution
+          </button>
+          <button
+            onClick={() => setActiveTab("timeliness")}
+            className={`px-5 py-2.5 text-sm font-medium border-b-2 transition cursor-pointer ${
+              activeTab === "timeliness"
+                ? "border-blue-500 bg-blue-50 text-blue-700"
+                : "border-transparent text-gray-600 hover:border-gray-300 hover:text-gray-800"
+            }`}
+          >
+            Timeliness
+          </button>
+          <button
+            type="button"
+            className="px-5 py-2.5 text-sm font-medium border-b-2 border-transparent text-gray-400 cursor-not-allowed"
+          >
+            Mutual Support
+          </button>
+          <button
+            type="button"
+            className="px-5 py-2.5 text-sm font-medium border-b-2 border-transparent text-gray-400 cursor-not-allowed"
+          >
+            Experience Feeling
+          </button>
+        </nav>
       </div>
 
       {/* WORK DISTRIBUTION TAB */}
       {activeTab === "equitable" && (
-        <div className="space-y-3">
-          <div className="space-y-1">
-            <h2 className="text-base font-bold text-slate-900">Work Distribution</h2>
-            <p className="text-slate-600 leading-relaxed text-[11px]">
-              This chart shows how work was divided among your team members. It estimates each person's contribution using activity in Google Slides, Google Docs, and GitHub.
+        <div className="space-y-4">
+          <div>
+            <h3 className="text-xl font-semibold text-gray-800 mb-2">Work Distribution</h3>
+            <p className="text-sm text-gray-600 mb-2 leading-relaxed">
+              This chart shows how work was divided among your team members. It estimates each person&apos;s contribution using activity in Google Slides, Google Docs, and GitHub. A healthy team usually has a balanced workload. That doesn&apos;t always mean everyone contributes the same amount; it means the workload is divided in a way that works for your team.
+            </p>
+            <p className="text-sm text-gray-600 mb-4 leading-relaxed">
+              Keep in mind that these metrics only capture work that happened in Google Slides, Google Docs, and GitHub, so some important contributions (such as planning, meetings, debugging together, or helping teammates) may not be reflected in the chart. Different tasks also take different amounts of effort, so use this chart as a starting point for discussion rather than a measure of overall contribution.
             </p>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+          <div className="p-6 rounded-lg w-full max-w-6xl mx-auto bg-white shadow-md space-y-4">
             {/* Display Filters */}
-            <div>
-              <h3 className="text-xs font-bold text-slate-800 mb-2">Display Filters</h3>
-              <div className="grid grid-cols-3 gap-6 pt-1 pb-3 border-b border-slate-100">
-                {/* Google Slides Filter Column */}
-                <div className="space-y-1.5">
-                  <label className="flex items-center gap-1.5 font-bold text-slate-800 cursor-pointer">
+            <div className="border border-gray-200 rounded-lg p-4 bg-gray-50">
+              <p className="text-sm font-semibold text-gray-700 mb-3">Display Filters</p>
+
+              <div className="grid gap-4 md:grid-cols-3">
+                {/* Tool 1: Google Slides Card */}
+                <div className="rounded-md border border-gray-200 bg-white p-3 space-y-3">
+                  <label className="flex items-center gap-2 text-sm font-medium text-gray-700 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={showSlidesTool}
                       onChange={(e) => setShowSlidesTool(e.target.checked)}
-                      className="rounded text-amber-500"
+                      className="h-4 w-4 rounded border-gray-300 text-amber-500"
                     />
                     <span className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded bg-amber-500 inline-block"></span>
+                      <span className="w-3 h-3 rounded-xs bg-amber-500 inline-block border border-amber-600"></span>
                       Google Slides
                     </span>
                   </label>
-                  <div className="pl-5 space-y-1">
-                    <div className="text-[9px] uppercase font-bold text-slate-400 tracking-wider">Metric</div>
-                    <label className="flex items-center gap-1.5 text-slate-700 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="slides-metric"
-                        value="sessions"
-                        checked={slidesMetric === "sessions"}
-                        onChange={() => setSlidesMetric("sessions")}
-                      />
-                      <span>Sessions</span>
-                    </label>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-gray-500 mb-1">Metric</label>
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="slides-metric"
+                          value="sessions"
+                          checked={slidesMetric === "sessions"}
+                          onChange={() => setSlidesMetric("sessions")}
+                          className="h-4 w-4 border-gray-300 text-amber-500"
+                        />
+                        <span>Sessions</span>
+                      </label>
 
-                    {/* Experimental Granular Metrics */}
-                    {isExperimentalEnabled && (
-                      <div className="pt-1.5 space-y-1 border-t border-slate-100">
-                        <div className="text-[9px] font-bold text-amber-600 uppercase">🔬 Experimental</div>
-                        <label className="flex items-center gap-1.5 text-slate-700 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="slides-metric"
-                            value="chars"
-                            checked={slidesMetric === "chars"}
-                            onChange={() => setSlidesMetric("chars")}
-                          />
-                          <span>Characters Changed</span>
-                        </label>
-                        <label className="flex items-center gap-1.5 text-slate-700 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="slides-metric"
-                            value="slides"
-                            checked={slidesMetric === "slides"}
-                            onChange={() => setSlidesMetric("slides")}
-                          />
-                          <span>Slides Touched</span>
-                        </label>
-                        <label className="flex items-center gap-1.5 text-slate-700 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="slides-metric"
-                            value="visual"
-                            checked={slidesMetric === "visual"}
-                            onChange={() => setSlidesMetric("visual")}
-                          />
-                          <span>Visual & Styling</span>
-                        </label>
-                      </div>
-                    )}
+                      {isExperimentalEnabled && (
+                        <div className="pt-2 border-t border-gray-100 space-y-2">
+                          <span className="text-[10px] font-bold text-amber-600 uppercase tracking-wider block">
+                            🔬 Experimental
+                          </span>
+                          <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                            <input
+                              type="radio"
+                              name="slides-metric"
+                              value="chars"
+                              checked={slidesMetric === "chars"}
+                              onChange={() => setSlidesMetric("chars")}
+                              className="h-4 w-4 border-gray-300 text-amber-500"
+                            />
+                            <span>Characters</span>
+                          </label>
+                          <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                            <input
+                              type="radio"
+                              name="slides-metric"
+                              value="slides"
+                              checked={slidesMetric === "slides"}
+                              onChange={() => setSlidesMetric("slides")}
+                              className="h-4 w-4 border-gray-300 text-amber-500"
+                            />
+                            <span>Slides Touched</span>
+                          </label>
+                          <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                            <input
+                              type="radio"
+                              name="slides-metric"
+                              value="visual"
+                              checked={slidesMetric === "visual"}
+                              onChange={() => setSlidesMetric("visual")}
+                              className="h-4 w-4 border-gray-300 text-amber-500"
+                            />
+                            <span>Visual &amp; Styling</span>
+                          </label>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                {/* Google Docs Placeholder */}
-                <div className="space-y-1.5 opacity-60">
-                  <label className="flex items-center gap-1.5 font-bold text-slate-800">
-                    <input type="checkbox" disabled className="rounded" />
-                    <span>Google Docs</span>
+                {/* Tool 2: Google Docs Card */}
+                <div className="rounded-md border border-gray-200 bg-white p-3 space-y-3">
+                  <label className="flex items-center gap-2 text-sm font-medium text-gray-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showDocsWork}
+                      onChange={(e) => setShowDocsWork(e.target.checked)}
+                      className="h-4 w-4 rounded border-gray-300 text-purple-600"
+                    />
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3 h-3 rounded-xs bg-purple-600 inline-block border border-purple-700"></span>
+                      Google Docs
+                    </span>
                   </label>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-gray-500 mb-1">Metric</label>
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="gdocs-metric"
+                          value="characters"
+                          checked={docsMetricWork === "characters"}
+                          onChange={() => setDocsMetricWork("characters")}
+                          className="h-4 w-4 border-gray-300 text-purple-600"
+                        />
+                        <span>Characters</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="gdocs-metric"
+                          value="edits"
+                          checked={docsMetricWork === "edits"}
+                          onChange={() => setDocsMetricWork("edits")}
+                          className="h-4 w-4 border-gray-300 text-purple-600"
+                        />
+                        <span>Edits</span>
+                      </label>
+                    </div>
+                  </div>
                 </div>
 
-                {/* GitHub Placeholder */}
-                <div className="space-y-1.5 opacity-60">
-                  <label className="flex items-center gap-1.5 font-bold text-slate-800">
-                    <input type="checkbox" disabled className="rounded" />
-                    <span>GitHub</span>
+                {/* Tool 3: GitHub Card */}
+                <div className="rounded-md border border-gray-200 bg-white p-3 space-y-3">
+                  <label className="flex items-center gap-2 text-sm font-medium text-gray-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showGithubWork}
+                      onChange={(e) => setShowGithubWork(e.target.checked)}
+                      className="h-4 w-4 rounded border-gray-300 text-emerald-500"
+                    />
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block border border-emerald-600"></span>
+                      GitHub
+                    </span>
                   </label>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-gray-500 mb-1">Metric</label>
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="github-metric"
+                          value="lines"
+                          checked={githubMetricWork === "lines"}
+                          onChange={() => setGithubMetricWork("lines")}
+                          className="h-4 w-4 border-gray-300 text-emerald-500"
+                        />
+                        <span>Lines of Code</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="github-metric"
+                          value="commits"
+                          checked={githubMetricWork === "commits"}
+                          onChange={() => setGithubMetricWork("commits")}
+                          className="h-4 w-4 border-gray-300 text-emerald-500"
+                        />
+                        <span>Commits</span>
+                      </label>
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {/* Experimental Toggle Banner */}
-              <div className="pt-3 flex items-center justify-between">
-                <label className="flex items-center gap-2 text-slate-600 text-[11px] cursor-pointer">
-                  <input type="checkbox" className="rounded text-blue-600" />
+              {/* Bottom Checkbox Rows */}
+              <div className="pt-3 border-t border-gray-200 mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label className="flex items-center gap-2 text-gray-600 cursor-pointer">
+                  <input type="checkbox" className="h-4 w-4 rounded border-gray-300 text-blue-600" />
                   <span>Show co-attributed work</span>
                 </label>
 
-                <label className="flex items-center gap-2 text-amber-700 text-[11px] font-medium cursor-pointer bg-amber-50 px-2.5 py-1 rounded-md border border-amber-200">
+                <label className="flex items-center gap-2 text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-md font-medium cursor-pointer">
                   <input
                     type="checkbox"
                     checked={isExperimentalEnabled}
@@ -763,7 +950,7 @@ export default function GoogleSlidesVisualizationSuite({
                         setSlidesMetric("sessions");
                       }
                     }}
-                    className="rounded text-amber-600"
+                    className="h-4 w-4 rounded border-amber-300 text-amber-600"
                   />
                   <span>Enable Experimental Granular Slide Analytics</span>
                 </label>
@@ -771,19 +958,47 @@ export default function GoogleSlidesVisualizationSuite({
 
               {/* Disclaimer Notice */}
               {isExperimentalEnabled && (
-                <div className="mt-3 p-2.5 bg-amber-50/80 border border-amber-200 rounded-lg text-amber-900 text-[10.5px] leading-relaxed">
-                  <span className="font-bold">⚠️ Experimental Feature (Option A Extraction):</span> Detailed slide-level character counts, visual asset edits, and slide touch attribution are extracted via client-side revision streaming. Since Google's internal streaming protocol may evolve, this feature is opt-in for deeper team reflection. Official Google APIs provide standard edit sessions by default.
+                <div className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900 leading-relaxed space-y-1">
+                  <p>
+                    <strong>⚠️ Experimental Feature (Option A Extraction):</strong>{" "}
+                    Detailed slide-level character counts, visual asset edits, and slide touch attribution are extracted via client-side revision streaming. Since Google&apos;s internal streaming protocol may evolve, this feature is opt-in for deeper team reflection. Official Google APIs provide standard edit sessions by default.
+                  </p>
+                  {isLiveReflections &&
+                    !(
+                      detailedAnalyticsData?.experimental_details?.contributor_detailed_activity?.length ||
+                      reflectionsData?.experimental_details?.contributor_detailed_activity?.length
+                    ) && (
+                      <p className="font-medium text-amber-800">
+                        No client-side changelog has been uploaded for this deck yet—sync via the Chrome Extension or click &ldquo;Upload Changelog JSON&rdquo; above to populate Characters, Slides Touched, and Visual &amp; Styling.
+                      </p>
+                    )}
                 </div>
               )}
             </div>
 
             {/* Chart Area */}
-            <div className="h-[280px]">
+            <div className="w-full h-[460px] relative" onMouseLeave={() => setEquitableStarTip(null)}>
               <Bar
                 data={workDistributionChartData}
-                options={createGroupedBarOptions("work-distribution-chart", "Contribution Proportion")}
+                options={createGroupedBarOptions(
+                  "work-distribution-chart",
+                  "Contribution Proportion",
+                  makeStarHoverHandler(setEquitableStarTip)
+                )}
                 plugins={[createStarOverlayPlugin("work-distribution-chart")]}
               />
+              {equitableStarTip && (
+                <div
+                  className="absolute z-20 bg-gray-900 text-white text-xs rounded-md shadow-lg p-3 max-w-sm pointer-events-none"
+                  style={{ left: equitableStarTip.x, top: equitableStarTip.y }}
+                >
+                  <p className="font-semibold mb-1">{equitableStarTip.label} • {equitableStarTip.datasetLabel}</p>
+                  <p className="text-gray-300 mb-1">Marked contributions: {equitableStarTip.totalStars}</p>
+                  {(equitableStarTip.details || []).slice(0, 5).map((line, i) => (
+                    <p key={i} className="text-gray-200">{line}</p>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -791,85 +1006,197 @@ export default function GoogleSlidesVisualizationSuite({
 
       {/* TIMELINESS TAB */}
       {activeTab === "timeliness" && (
-        <div className="space-y-3">
-          <div className="space-y-1">
-            <h2 className="text-base font-bold text-slate-900">Timeliness</h2>
-            <p className="text-slate-600 leading-relaxed text-[11px]">
-              This chart shows a timeline of your team's work throughout your project. It estimates your team's activity using Google Slides, Google Docs, and GitHub.
+        <div className="space-y-4">
+          <div>
+            <h3 className="text-xl font-semibold text-gray-800 mb-2">Timeliness</h3>
+            <p className="text-sm text-gray-600 mb-2 leading-relaxed">
+              This chart shows a timeline of your team&apos;s work throughout your project. It estimates your team&apos;s activity using Google Slides, Google Docs, and GitHub. A healthy team usually starts work early and makes steady progress over time rather than doing most of the work right before the deadline.
+            </p>
+            <p className="text-sm text-gray-600 mb-4 leading-relaxed">
+              Keep in mind that some important contributions (such as planning, meetings, or offline work) may not be reflected in the chart. Different projects and milestones may also have different work patterns, so use this chart as a starting point for discussion rather than a measure of your team&apos;s productivity.
             </p>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
-            <div className="flex items-center gap-6 text-[11px]">
-              <span className="font-bold text-slate-700">Granularity:</span>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="granularity"
-                  value="day"
-                  checked={granularity === "day"}
-                  onChange={() => setGranularity("day")}
-                />
-                <span>Day</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="granularity"
-                  value="week"
-                  checked={granularity === "week"}
-                  onChange={() => setGranularity("week")}
-                />
-                <span>Week</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="granularity"
-                  value="month"
-                  checked={granularity === "month"}
-                  onChange={() => setGranularity("month")}
-                />
-                <span>Month</span>
-              </label>
-            </div>
+          <div className="p-6 rounded-lg w-full max-w-6xl mx-auto bg-white shadow-md space-y-4">
+            {/* Display Filters with Granularity */}
+            <div className="border border-gray-200 rounded-lg p-4 bg-gray-50">
+              <p className="text-sm font-semibold text-gray-700 mb-3">Display Filters</p>
 
-            {/* Individual Timeline Checkbox and Member Filter Row */}
-            <div className="pt-3 border-t border-slate-100 space-y-2">
-              <label className="flex items-center gap-2 text-slate-700 text-xs font-medium cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showIndividualTimeline}
-                  onChange={(e) => setShowIndividualTimeline(e.target.checked)}
-                  className="rounded text-blue-600"
-                />
-                <span>Show individual timeline</span>
-              </label>
-
-              {showIndividualTimeline && (
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 border-t border-slate-100 text-xs">
-                  {timelineMembers.map((member) => {
-                    const isChecked = !excludedMemberIds.includes(member.id);
-                    return (
-                      <label key={member.id} className="flex items-center gap-1.5 text-slate-700 cursor-pointer">
+              <div className="grid gap-4 md:grid-cols-4">
+                {/* Google Slides */}
+                <div className="rounded-md border border-gray-200 bg-white p-3 space-y-3">
+                  <label className="flex items-center gap-2 text-sm font-medium text-gray-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showSlidesTime}
+                      onChange={(e) => setShowSlidesTime(e.target.checked)}
+                      className="h-4 w-4 rounded border-gray-300 text-amber-500"
+                    />
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3 h-3 rounded-xs bg-amber-500 inline-block border border-amber-600"></span>
+                      Google Slides
+                    </span>
+                  </label>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-gray-500 mb-1">Metric</label>
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 text-sm text-gray-700">
                         <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setExcludedMemberIds((prev) => prev.filter((id) => id !== member.id));
-                            } else {
-                              setExcludedMemberIds((prev) => [...prev, member.id]);
-                            }
-                          }}
-                          className="rounded text-blue-600"
+                          type="radio"
+                          name="slides-metric-time"
+                          value="sessions"
+                          checked
+                          readOnly
+                          className="h-4 w-4 border-gray-300 text-amber-500"
                         />
-                        <span>{timelineMemberLabel(member, currentMemberId)}</span>
+                        <span>Sessions</span>
                       </label>
-                    );
-                  })}
+                    </div>
+                  </div>
                 </div>
-              )}
+
+                {/* Google Docs */}
+                <div className="rounded-md border border-gray-200 bg-white p-3 space-y-3">
+                  <label className="flex items-center gap-2 text-sm font-medium text-gray-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showDocsTime}
+                      onChange={(e) => setShowDocsTime(e.target.checked)}
+                      className="h-4 w-4 rounded border-gray-300 text-purple-600"
+                    />
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3 h-3 rounded-xs bg-purple-600 inline-block border border-purple-700"></span>
+                      Google Docs
+                    </span>
+                  </label>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-gray-500 mb-1">Metric</label>
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 text-sm text-gray-700">
+                        <input
+                          type="radio"
+                          name="gdocs-metric-time"
+                          value="characters"
+                          checked
+                          readOnly
+                          className="h-4 w-4 border-gray-300 text-purple-600"
+                        />
+                        <span>Characters</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* GitHub */}
+                <div className="rounded-md border border-gray-200 bg-white p-3 space-y-3">
+                  <label className="flex items-center gap-2 text-sm font-medium text-gray-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showGithubTime}
+                      onChange={(e) => setShowGithubTime(e.target.checked)}
+                      className="h-4 w-4 rounded border-gray-300 text-emerald-500"
+                    />
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block border border-emerald-600"></span>
+                      GitHub
+                    </span>
+                  </label>
+                  <div>
+                    <label className="block text-xs font-medium uppercase tracking-wide text-gray-500 mb-1">Metric</label>
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 text-sm text-gray-700">
+                        <input
+                          type="radio"
+                          name="github-metric-time"
+                          value="commits"
+                          checked
+                          readOnly
+                          className="h-4 w-4 border-gray-300 text-emerald-500"
+                        />
+                        <span>Commits</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Granularity Card */}
+                <div className="rounded-md border border-gray-200 bg-white p-3 space-y-2">
+                  <label className="block text-xs font-medium uppercase tracking-wide text-gray-500 mb-1">Granularity</label>
+                  <div className="space-y-2">
+                    <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="granularity"
+                        value="day"
+                        checked={granularity === "day"}
+                        onChange={() => setGranularity("day")}
+                        className="h-4 w-4 border-gray-300"
+                      />
+                      <span>Day</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="granularity"
+                        value="week"
+                        checked={granularity === "week"}
+                        onChange={() => setGranularity("week")}
+                        className="h-4 w-4 border-gray-300"
+                      />
+                      <span>Week</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="granularity"
+                        value="month"
+                        checked={granularity === "month"}
+                        onChange={() => setGranularity("month")}
+                        className="h-4 w-4 border-gray-300"
+                      />
+                      <span>Month</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* Individual Timeline Checkbox and Member Filter Row */}
+              <div className="pt-3 border-t border-gray-200 mt-3 text-xs">
+                <label className="flex items-center gap-2 text-gray-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showIndividualTimeline}
+                    onChange={(e) => setShowIndividualTimeline(e.target.checked)}
+                    className="h-4 w-4 rounded border-gray-300 text-blue-600"
+                  />
+                  <span className="font-medium text-gray-700">Show individual timeline</span>
+                </label>
+
+                {showIndividualTimeline && (
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-3 mt-3" role="group" aria-label="Team members to compare">
+                    {timelineMembers.map((member) => {
+                      const isChecked = !excludedMemberIds.includes(member.id);
+                      return (
+                        <label key={member.id} className="flex items-center gap-1.5 text-gray-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setExcludedMemberIds((prev) => prev.filter((id) => id !== member.id));
+                              } else {
+                                setExcludedMemberIds((prev) => [...prev, member.id]);
+                              }
+                            }}
+                            className="h-4 w-4 rounded border-gray-300 text-blue-600"
+                          />
+                          <span>{timelineMemberLabel(member, currentMemberId)}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Timeliness Chart / Small Multiples Panels */}
@@ -881,12 +1208,28 @@ export default function GoogleSlidesVisualizationSuite({
                 currentMemberId={currentMemberId}
               />
             ) : (
-              <div className="h-[280px]">
+              <div className="w-full h-[500px] relative" onMouseLeave={() => setTimelinessStarTip(null)}>
                 <Bar
                   data={timelinessChartData}
-                  options={createGroupedBarOptions("timeliness-chart", "Share of team's activity")}
+                  options={createGroupedBarOptions(
+                    "timeliness-chart",
+                    "Share of team's activity",
+                    makeStarHoverHandler(setTimelinessStarTip)
+                  )}
                   plugins={[createStarOverlayPlugin("timeliness-chart")]}
                 />
+                {timelinessStarTip && (
+                  <div
+                    className="absolute z-20 bg-gray-900 text-white text-xs rounded-md shadow-lg p-3 max-w-sm pointer-events-none"
+                    style={{ left: timelinessStarTip.x, top: timelinessStarTip.y }}
+                  >
+                    <p className="font-semibold mb-1">{timelinessStarTip.label} • {timelinessStarTip.datasetLabel}</p>
+                    <p className="text-gray-300 mb-1">Marked contributions: {timelinessStarTip.totalStars}</p>
+                    {(timelinessStarTip.details || []).slice(0, 5).map((line, i) => (
+                      <p key={i} className="text-gray-200">{line}</p>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

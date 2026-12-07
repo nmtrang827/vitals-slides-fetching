@@ -33,6 +33,8 @@ def _safe_load_json(path_or_str: Optional[Any], warnings: List[str]) -> Optional
     """Safely loads a JSON file with checks for missing, empty, or malformed data."""
     if not path_or_str:
         return None
+    if isinstance(path_or_str, (list, dict)):
+        return path_or_str
     path = Path(path_or_str)
     if not path.exists():
         return None
