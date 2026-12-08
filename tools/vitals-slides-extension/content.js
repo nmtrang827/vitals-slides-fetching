@@ -5,7 +5,7 @@
     downloadBackup: false,
   };
 
-  const match = location.pathname.match(/\/presentation\/d\/([a-zA-Z0-9_-]+)/);
+  const match = location.pathname.match(/\/presentation\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/);
   if (!match) {
     return { success: false, error: "Not a valid Google Slides URL." };
   }
@@ -47,10 +47,14 @@
 
   try {
     const origin = location.origin;
-    const pfx = `${origin}/presentation/d/${docId}`;
+    const captured = cfg.captured && cfg.captured.prefix && cfg.captured.prefix.includes(docId) ? cfg.captured : null;
+    // Use the exact path Slides itself called (keeps /u/N/ for multi-account sessions)
+    const pfx = captured ? captured.prefix : `${origin}/presentation/d/${docId}`;
+    const authParam = captured && captured.authuser ? `&authuser=${captured.authuser}` : "";
 
-    // Collect candidate session tokens
+    // Collect candidate session tokens; the network-captured one is tried first
     const tokens = new Set();
+    if (captured && captured.token) tokens.add(captured.token);
     try {
       performance
         .getEntriesByType("resource")
@@ -88,7 +92,7 @@
     updateToast("Connecting to Google Slides revision tiles...");
     for (const t of candidates) {
       try {
-        const url = `${pfx}/revisions/tiles?id=${docId}&start=1&showDetailedRevisions=true${
+        const url = `${pfx}/revisions/tiles?id=${docId}&start=1&showDetailedRevisions=true${authParam}${
           t ? `&token=${t}` : ""
         }`;
         tiles = await read(url);
@@ -101,7 +105,7 @@
 
     if (!tiles || !tiles.tileInfo) {
       throw new Error(
-        "Could not access revision tiles. Tip: Open File → Version History in this tab once to initialize Google's session token."
+        "Could not access revision tiles. Open File → Version history → See version history in this tab (after the extension is loaded), then click Sync again."
       );
     }
 
@@ -114,7 +118,7 @@
     for (let start = 1; start <= latest; start += CHUNK_SIZE) {
       const end = Math.min(start + CHUNK_SIZE - 1, latest);
       updateToast(`Fetching revisions ${start}–${end} of ${latest}...`);
-      const url = `${pfx}/revisions/load?id=${docId}&start=${start}&end=${end}${
+      const url = `${pfx}/revisions/load?id=${docId}&start=${start}&end=${end}${authParam}${
         validToken ? `&token=${validToken}` : ""
       }`;
       const res = await read(url);

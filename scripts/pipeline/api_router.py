@@ -68,7 +68,11 @@ def _flatten_ops(op: Any):
     if not isinstance(op, list) or not op:
         return
     code = op[0]
-    if code in (4, 40) and len(op) > 1 and isinstance(op[1], list):
+    if isinstance(code, list):
+        # A plain list of ops (no op code), e.g. inside a snapshot (op 40)
+        for sub in op:
+            yield from _flatten_ops(sub)
+    elif code in (4, 40) and len(op) > 1 and isinstance(op[1], list):
         for sub in op[1]:
             yield from _flatten_ops(sub)
     else:

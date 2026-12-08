@@ -34,7 +34,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab || !tab.url || !tab.url.includes("/presentation/d/")) {
+      if (!tab || !tab.url || !/\/presentation\/(u\/\d+\/)?d\//.test(tab.url)) {
         statusEl.className = "status-box status-error";
         statusEl.innerText = "Please navigate to your Google Slides presentation tab and click again.";
         syncBtn.disabled = false;
@@ -43,13 +43,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
       statusEl.innerText = "Extracting revisions and uploading to backend...";
 
+      // Token captured by background.js when version history was opened in this tab
+      const key = `rev_${tab.id}`;
+      const captured = (await chrome.storage.session.get(key))[key] || null;
+
       // Inject configuration into window before executing content script
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         func: (cfg) => {
           window.__VITALS_SYNC_CONFIG__ = cfg;
         },
-        args: [{ teamId, backendUrl, downloadBackup }],
+        args: [{ teamId, backendUrl, downloadBackup, captured }],
       });
 
       const results = await chrome.scripting.executeScript({

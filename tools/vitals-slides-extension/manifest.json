@@ -7,11 +7,15 @@
     "activeTab",
     "scripting",
     "storage",
-    "downloads"
+    "downloads",
+    "webRequest"
   ],
   "host_permissions": [
-    "https://docs.google.com/presentation/d/*"
+    "https://docs.google.com/presentation/*"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_popup": "popup.html",
     "default_title": "Sync Slides to VITALS"
